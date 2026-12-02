@@ -20,6 +20,30 @@ Install Rust, GTK4 development files, and `pkg-config`, then run:
 cargo build --release
 ```
 
+## Install on Ubuntu or Debian
+
+From a project checkout, build and install Host Manager system-wide (the script
+uses APT for dependencies and asks for administrator authorization):
+
+```sh
+./install-linux.sh
+```
+
+To install an already compiled executable instead, pass its path:
+
+```sh
+./install-linux.sh /path/to/host_manager
+```
+
+The app appears in the Applications menu as **Host Manager**. Remove the app
+files later with:
+
+```sh
+./install-linux.sh uninstall
+```
+
+Uninstall leaves shared APT packages in place.
+
 Platform notes:
 
 - **Linux:** Debian/Ubuntu packages: `libgtk-4-dev pkg-config`. Applying changes uses Polkit (`pkexec`).
