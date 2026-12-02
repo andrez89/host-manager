@@ -11,6 +11,7 @@ Italian system locale and English otherwise.
 - Lock entries to protect them from accidental changes.
 - Import existing `127.0.0.1` entries for managed domains.
 - Request administrator authorization only when applying changes.
+- Close the window to the system tray where tray support is available. Use **Open** in the tray menu or double-click the tray icon to reopen the same window; use **Quit** to exit. On GNOME, a single click opens the tray menu.
 
 ## Build
 
@@ -43,10 +44,11 @@ files later with:
 ```
 
 Uninstall leaves shared APT packages in place.
+On GNOME, installation also enables the per-user AppIndicator extension when needed; uninstall leaves it installed because other apps may use it. On Wayland, the tray extension may become available after the next login.
 
 Platform notes:
 
-- **Linux:** Debian/Ubuntu packages: `libgtk-4-dev pkg-config`. Applying changes uses Polkit (`pkexec`).
+- **Linux:** Debian/Ubuntu packages: `libgtk-4-dev pkg-config`; building requires Rust 1.90 or newer. Applying changes uses Polkit (`pkexec`).
 - **macOS:** Install GTK4 and `pkg-config` with `brew install gtk4 pkg-config`. Applying changes requests administrator authorization.
 - **Windows:** Install the GTK4 runtime and make its DLLs available on `PATH`. Applying changes uses a UAC prompt.
 

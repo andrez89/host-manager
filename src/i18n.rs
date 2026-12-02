@@ -30,6 +30,9 @@ pub enum Text {
     #[cfg(target_os = "windows")]
     WindowsAuthDenied,
     MissingPayload,
+    TrayOpen,
+    TrayQuit,
+    MinimizeWindow,
 }
 
 impl Language {
@@ -103,6 +106,12 @@ impl Language {
             (Self::English, Text::WindowsAuthDenied) => "UAC request was cancelled",
             (Self::Italian, Text::MissingPayload) => "Percorso del payload mancante",
             (Self::English, Text::MissingPayload) => "Missing payload path",
+            (Self::Italian, Text::TrayOpen) => "Apri",
+            (Self::English, Text::TrayOpen) => "Open",
+            (Self::Italian, Text::TrayQuit) => "Esci",
+            (Self::English, Text::TrayQuit) => "Quit",
+            (Self::Italian, Text::MinimizeWindow) => "Minimizza finestra",
+            (Self::English, Text::MinimizeWindow) => "Minimize window",
         }
     }
 
@@ -132,5 +141,21 @@ mod tests {
         assert_eq!(Language::from_locale(Some("en_US")), Language::English);
         assert_eq!(Language::from_locale(Some("fr_FR")), Language::English);
         assert_eq!(Language::from_locale(None), Language::English);
+    }
+
+    #[test]
+    fn tray_actions_are_localized() {
+        assert_eq!(Language::Italian.text(Text::TrayOpen), "Apri");
+        assert_eq!(Language::English.text(Text::TrayOpen), "Open");
+        assert_eq!(Language::Italian.text(Text::TrayQuit), "Esci");
+        assert_eq!(Language::English.text(Text::TrayQuit), "Quit");
+        assert_eq!(
+            Language::Italian.text(Text::MinimizeWindow),
+            "Minimizza finestra"
+        );
+        assert_eq!(
+            Language::English.text(Text::MinimizeWindow),
+            "Minimize window"
+        );
     }
 }

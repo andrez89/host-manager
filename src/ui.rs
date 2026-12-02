@@ -11,12 +11,84 @@ use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
+use tray_icon::{
+    Icon, MouseButton, TrayIcon, TrayIconBuilder, TrayIconEvent,
+    menu::{Menu, MenuEvent, MenuItem},
+};
+
+const OPEN_ID: &str = "open";
+const QUIT_ID: &str = "quit";
+
+fn show_window(window: &ApplicationWindow) {
+    window.set_visible(true);
+    window.unminimize();
+    window.present();
+}
+
+fn tray_icon() -> Option<Icon> {
+    let pixbuf =
+        gtk::gdk_pixbuf::Pixbuf::from_read(&include_bytes!("../assets/host-manager-tray.png")[..])
+            .ok()?;
+    let pixels = pixbuf.read_pixel_bytes();
+    let width = pixbuf.width() as usize;
+    let height = pixbuf.height() as usize;
+    let channels = pixbuf.n_channels() as usize;
+    let stride = pixbuf.rowstride() as usize;
+    let mut rgba = Vec::with_capacity(width * height * 4);
+    for y in 0..height {
+        for x in 0..width {
+            let pixel = &pixels[y * stride + x * channels..][..channels];
+            rgba.extend_from_slice(&pixel[..3]);
+            rgba.push(if channels == 4 { pixel[3] } else { 255 });
+        }
+    }
+    Icon::from_rgba(rgba, width as u32, height as u32).ok()
+}
+
+#[cfg(target_os = "linux")]
+fn tray_available(tray: &Option<TrayIcon>) -> bool {
+    use gtk::gio::{self, prelude::*};
+    tray.as_ref().is_some_and(|_| {
+        gio::bus_get_sync(gio::BusType::Session, None::<&gio::Cancellable>)
+            .ok()
+            .is_some_and(|bus| {
+                bus.call_sync(
+                    Some("org.freedesktop.DBus"),
+                    "/org/freedesktop/DBus",
+                    "org.freedesktop.DBus",
+                    "NameHasOwner",
+                    Some(&("org.kde.StatusNotifierWatcher",).to_variant()),
+                    None,
+                    gio::DBusCallFlags::NONE,
+                    1000,
+                    None::<&gio::Cancellable>,
+                )
+                .ok()
+                .and_then(|reply| reply.get::<(bool,)>())
+                .is_some_and(|(owner,)| owner)
+            })
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn tray_available(tray: &Option<TrayIcon>) -> bool {
+    tray.is_some()
+}
 
 pub fn run() {
     let app = Application::builder()
         .application_id("it.local.host-manager")
         .build();
-    app.connect_activate(|app| {
+    let window_slot: Rc<RefCell<Option<ApplicationWindow>>> = Rc::new(RefCell::new(None));
+    let tray_slot: Rc<RefCell<Option<TrayIcon>>> = Rc::new(RefCell::new(None));
+    app.connect_activate({
+      let window_slot = window_slot.clone();
+      let tray_slot = tray_slot.clone();
+      move |app| {
+        if let Some(window) = window_slot.borrow().as_ref() {
+            show_window(window);
+            return;
+        }
         let language = Language::system();
         let css = gtk::CssProvider::new();
         css.load_from_data(
@@ -25,6 +97,8 @@ pub fn run() {
              headerbar label { font-weight: 600; } \
              button.close-dot { min-width: 22px; min-height: 22px; padding: 0; border: none; border-radius: 999px; background: #303033; color: #d7d5dc; font-size: 16px; } \
              button.close-dot:hover { background: #b42336; color: white; } \
+             button.minimize-dot { min-width: 22px; min-height: 22px; padding: 0; border: none; border-radius: 999px; background: #303033; color: #d7d5dc; font-size: 16px; } \
+             button.minimize-dot:hover { background: #39393c; } \
              entry { min-height: 34px; background: #1b1b1e; color: #f0eff4; border: 1px solid #38383e; border-radius: 10px; padding: 0 10px; } \
              entry:focus { border-color: #4edea3; } \
              button { min-height: 34px; padding: 0 10px; background: #2e2e33; color: #e4e1e6; border: 1px solid #38383e; border-radius: 9px; } \
@@ -324,6 +398,10 @@ pub fn run() {
         header.set_title_widget(Some(&Label::new(Some("Host Manager"))));
         let close = Button::with_label("×");
         close.add_css_class("close-dot");
+        let minimize = Button::with_label("−");
+        minimize.add_css_class("minimize-dot");
+        minimize.set_tooltip_text(Some(language.text(Text::MinimizeWindow)));
+        header.pack_start(&minimize);
         header.pack_end(&close);
         let window = ApplicationWindow::builder()
             .application(app)
@@ -333,11 +411,55 @@ pub fn run() {
             .child(&root)
             .build();
         window.set_titlebar(Some(&header));
+        let open = MenuItem::with_id(OPEN_ID, language.text(Text::TrayOpen), true, None);
+        let quit = MenuItem::with_id(QUIT_ID, language.text(Text::TrayQuit), true, None);
+        let menu = Menu::new();
+        let _ = menu.append(&open);
+        let _ = menu.append(&quit);
+        let tray = tray_icon().and_then(|icon| TrayIconBuilder::new()
+            .with_tooltip("Host Manager")
+            .with_icon(icon)
+            .with_menu(Box::new(menu))
+            .with_menu_on_left_click(false)
+            .build().ok());
+        *tray_slot.borrow_mut() = tray;
+        let app_for_events = app.clone();
+        glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
+            while let Ok(event) = TrayIconEvent::receiver().try_recv() {
+                if matches!(event, TrayIconEvent::Click { button: MouseButton::Left, .. }) {
+                    app_for_events.activate();
+                }
+            }
+            while let Ok(event) = MenuEvent::receiver().try_recv() {
+                match event.id().as_ref() {
+                    OPEN_ID => app_for_events.activate(),
+                    QUIT_ID => app_for_events.quit(),
+                    _ => {}
+                }
+            }
+            glib::ControlFlow::Continue
+        });
+        window.connect_close_request({
+            let tray_slot = tray_slot.clone();
+            move |window| {
+            if tray_available(&tray_slot.borrow()) {
+                window.set_visible(false);
+                glib::Propagation::Stop
+            } else {
+                glib::Propagation::Proceed
+            }
+        }});
+        minimize.connect_clicked({
+            let window = window.clone();
+            move |_| window.minimize()
+        });
         close.connect_clicked({
             let window = window.clone();
             move |_| window.close()
         });
+        *window_slot.borrow_mut() = Some(window.clone());
         window.present();
+      }
     });
     app.run();
 }

@@ -76,7 +76,6 @@ ensure_packages() {
             fi
         done
     fi
-
     for package in "${packages[@]}"; do
         if ! dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null | grep -qx installed; then
             missing+=("$package")
@@ -88,7 +87,7 @@ ensure_packages() {
             if [[ "$package" == cargo || "$package" == rustc ]]; then
                 candidate=$(apt-cache policy "$package" | awk '/Candidate:/ { print $2; exit }')
                 if ! rust_version_supported "$candidate"; then
-                    echo "Error: APT candidate for $package is '$candidate'; Rust 1.85 or newer is required." >&2
+                    echo "Error: APT candidate for $package is '$candidate'; Rust 1.90 or newer is required." >&2
                     exit 1
                 fi
             fi
@@ -107,14 +106,14 @@ rust_version_supported() {
     [[ "$version" =~ ^([0-9]+)\.([0-9]+) ]] || return 1
     major=${BASH_REMATCH[1]}
     minor=${BASH_REMATCH[2]}
-    (( major > 1 || (major == 1 && minor >= 85) ))
+    (( major > 1 || (major == 1 && minor >= 90) ))
 }
 
 check_rust_tool_version() {
     local tool="$1" version
     version=$("$tool" --version | awk '{print $2}')
     if ! rust_version_supported "$version"; then
-        echo "Error: Rust 1.85 or newer is required; found $tool $version." >&2
+        echo "Error: Rust 1.90 or newer is required; found $tool $version." >&2
         exit 1
     fi
 }
@@ -123,11 +122,46 @@ check_rust_version() {
     local tool
     for tool in rustc cargo; do
         command -v "$tool" >/dev/null 2>&1 || {
-            echo "Error: $tool is missing; install Rust 1.85 or newer and retry." >&2
+            echo "Error: $tool is missing; install Rust 1.90 or newer and retry." >&2
             exit 1
         }
         check_rust_tool_version "$tool"
     done
+}
+
+is_gnome_session() {
+    [[ ":${XDG_CURRENT_DESKTOP:-}:" == *":GNOME:"* ]]
+}
+
+gnome_tray_enabled() {
+    gnome-extensions list --enabled 2>/dev/null | grep -Fxq 'appindicatorsupport@rgcjonas.gmail.com'
+}
+
+install_gnome_tray_extension() {
+    is_gnome_session || return 0
+    if ! command -v gnome-extensions >/dev/null 2>&1; then
+        echo "Warning: gnome-extensions is missing; Host Manager will still be installed without GNOME tray setup." >&2
+        return 0
+    fi
+    gnome_tray_enabled && return 0
+    local shell_version download zip
+    shell_version=$(gnome-shell --version 2>/dev/null | sed -n 's/.* \([0-9][0-9]*\)\..*/\1/p')
+    if [[ -z "$shell_version" ]] || ! command -v curl >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
+        echo "Warning: GNOME tray extension could not be prepared; Host Manager will still be installed." >&2
+        return 0
+    fi
+    download=$(curl -fsSL "https://extensions.gnome.org/extension-info/?uuid=appindicatorsupport%40rgcjonas.gmail.com&shell_version=$shell_version" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("download_url", ""))' 2>/dev/null) || download=""
+    if [[ -z "$download" ]]; then
+        echo "Warning: no compatible GNOME tray extension was found; Host Manager will still be installed." >&2
+        return 0
+    fi
+    zip=$(mktemp --suffix=.zip)
+    if curl -fsSL "https://extensions.gnome.org$download" -o "$zip" && gnome-extensions install --force "$zip" >/dev/null 2>&1 && gnome-extensions enable appindicatorsupport@rgcjonas.gmail.com >/dev/null 2>&1; then
+        echo "GNOME tray support enabled for this user. On Wayland, it may appear after the next login."
+    else
+        echo "Warning: GNOME tray extension could not be enabled; Host Manager will still be installed." >&2
+    fi
+    rm -f -- "$zip"
 }
 
 install_app() {
@@ -150,6 +184,8 @@ install_app() {
         (cd "$PROJECT_DIR" && cargo build --locked --release)
         source_binary="$PROJECT_DIR/target/release/$APP_BINARY"
     fi
+
+    install_gnome_tray_extension
 
     [[ -f "$source_binary" && -x "$source_binary" ]] || {
         echo "Error: compiled executable not found or not executable: $source_binary" >&2
